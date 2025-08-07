@@ -1112,6 +1112,42 @@ ngx_http_upstream_cache_send(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
     if (rc == NGX_OK) {
 
+        /* On a cache HIT we re-compute the Age header */
+        if (r->cached && u->cache_status == NGX_HTTP_CACHE_HIT) {
+            ngx_list_part_t *part = &u->headers_in.headers.part;
+            ngx_table_elt_t *h = part->elts;
+            time_t age = ngx_time() - c->date;
+
+            for (ngx_uint_t i = 0;/* void */; i++) {
+                if (i >= part->nelts) {
+                    if (part->next == NULL) {
+                        break;
+                    }
+                    part = part->next;
+                    h = part->elts;
+                    i = 0;
+                }
+
+                if (h[i].key.len == sizeof("Age") - 1 &&
+                    ngx_strncasecmp(h[i].key.data, (u_char *) "Age",
+                                    sizeof("Age") - 1) == 0) {
+                    h[i].hash = 0;
+                }
+            }
+
+            ngx_table_elt_t *age_header = ngx_list_push(&r->headers_out.headers);
+            if (age_header != NULL) {
+                age_header->hash = 1;
+                ngx_str_set(&age_header->key, "Age");
+
+                age_header->value.data = ngx_pnalloc(r->pool, NGX_TIME_T_LEN);
+                age_header->value.len = ngx_sprintf(age_header->value.data, "%T", age) - age_header->value.data;
+            }
+            else {
+                return NGX_ERROR;
+            }
+        }
+
         if (ngx_http_upstream_process_headers(r, u) != NGX_OK) {
             return NGX_DONE;
         }
